@@ -6,8 +6,7 @@ command: deckx-control-studio
 
 finish-args:
   - --share=ipc
-  - --socket=wayland
-  - --socket=fallback-x11
+  - --socket=x11
   - --socket=pulseaudio
   - --share=network
   - --device=all
