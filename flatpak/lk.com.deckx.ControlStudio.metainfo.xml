@@ -7,7 +7,7 @@
     <name>DeckX Development</name>
   </developer>
   <metadata_license>CC0-1.0</metadata_license>
-  <project_license>LicenseRef-proprietary</project_license>
+  <project_license>LicenseRef-proprietary=https://deckx.com.lk</project_license>
   <url type="homepage">https://deckx.com.lk</url>
   <url type="bugtracker">https://github.com/DeckX-Development/DeckX-Release/issues</url>
   <url type="vcs-browser">https://github.com/DeckX-Development/DeckX-Release</url>

@@ -5,7 +5,7 @@
 ```bash
 sudo dnf install -y flatpak flatpak-builder
 flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-flatpak install -y flathub org.freedesktop.Platform//24.08 org.freedesktop.Sdk//24.08
+flatpak install -y flathub org.freedesktop.Platform//26.08 org.freedesktop.Sdk//26.08
 
 cd packaging/flatpak
 flatpak-builder --user --install --force-clean build-dir lk.com.deckx.ControlStudio.yml
