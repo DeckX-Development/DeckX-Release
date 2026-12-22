@@ -1,0 +1,106 @@
+name: Migrate Releases (Cloud-to-Cloud)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    env:
+      SRC_REPO: DeckX-Development/DeckX-Control-Studio
+      DST_REPO: ${{ github.repository }}
+      SRC_TOKEN: ${{ secrets.SOURCE_REPO_TOKEN }}
+      DST_TOKEN: ${{ github.token }}
+    steps:
+      - name: Copy missing releases & assets from source repo
+        shell: python3 {0}
+        run: |
+          import json, os, tempfile, urllib.parse, urllib.request
+
+          src_repo = os.environ["SRC_REPO"]
+          dst_repo = os.environ["DST_REPO"]
+          src_token = os.environ["SRC_TOKEN"].strip()
+          dst_token = os.environ["DST_TOKEN"].strip()
+
+          if not src_token:
+              raise SystemExit("ERROR: SOURCE_REPO_TOKEN repository secret is missing.")
+
+          def api_json(url, token, method="GET", body=None):
+              data = json.dumps(body).encode("utf-8") if body is not None else None
+              req = urllib.request.Request(url, data=data, method=method)
+              req.add_header("Authorization", f"Bearer {token}")
+              req.add_header("Accept", "application/vnd.github+json")
+              req.add_header("X-GitHub-Api-Version", "2022-11-28")
+              req.add_header("User-Agent", "DeckX-Release-Migrator/1.0")
+              if data is not None:
+                  req.add_header("Content-Type", "application/json")
+              with urllib.request.urlopen(req) as resp:
+                  return json.loads(resp.read().decode("utf-8"))
+
+          dst_releases = api_json(f"https://api.github.com/repos/{dst_repo}/releases?per_page=100", dst_token)
+          existing_tags = {r["tag_name"]: r for r in dst_releases}
+
+          src_releases = api_json(f"https://api.github.com/repos/{src_repo}/releases?per_page=100", src_token)
+          to_migrate = sorted(
+              [r for r in src_releases if r["tag_name"] not in existing_tags],
+              key=lambda r: r.get("published_at") or r.get("created_at") or ""
+          )
+
+          print(f"Found {len(to_migrate)} missing release(s) to migrate (skipping {len(src_releases) - len(to_migrate)} existing).")
+
+          with tempfile.TemporaryDirectory() as tmp:
+              for idx, rel in enumerate(to_migrate, 1):
+                  tag = rel["tag_name"]
+                  orig_date = (rel.get("published_at") or rel.get("created_at") or "")[:10]
+                  orig_body = (rel.get("body") or "").strip()
+                  body = f"> Originally released on {orig_date}\n\n{orig_body}".strip()
+                  assets = rel.get("assets") or []
+
+                  print(f"[{idx}/{len(to_migrate)}] Creating {tag} (orig: {orig_date}, assets: {len(assets)})...", flush=True)
+                  new_rel = api_json(
+                      f"https://api.github.com/repos/{dst_repo}/releases",
+                      dst_token,
+                      method="POST",
+                      body={
+                          "tag_name": tag,
+                          "name": tag,
+                          "body": body,
+                          "draft": bool(rel.get("draft")),
+                          "prerelease": bool(rel.get("prerelease")),
+                          "make_latest": "false",
+                      },
+                  )
+                  upload_base = new_rel["upload_url"].split("{", 1)[0]
+
+                  for a_idx, asset in enumerate(assets, 1):
+                      name = asset["name"]
+                      size_mb = asset.get("size", 0) / (1024 * 1024)
+                      print(f"   ({a_idx}/{len(assets)}) Copying {name} ({size_mb:.2f} MB)...", flush=True)
+                      local_path = os.path.join(tmp, name)
+
+                      dl_req = urllib.request.Request(asset["url"])
+                      dl_req.add_header("Authorization", f"Bearer {src_token}")
+                      dl_req.add_header("Accept", "application/octet-stream")
+                      dl_req.add_header("User-Agent", "DeckX-Release-Migrator/1.0")
+                      with urllib.request.urlopen(dl_req) as dl_resp, open(local_path, "wb") as f:
+                          while chunk := dl_resp.read(1024 * 1024):
+                              f.write(chunk)
+
+                      up_url = f"{upload_base}?name={urllib.parse.quote(name)}"
+                      with open(local_path, "rb") as f:
+                          up_req = urllib.request.Request(up_url, data=f, method="POST")
+                          up_req.add_header("Authorization", f"Bearer {dst_token}")
+                          up_req.add_header("Accept", "application/vnd.github+json")
+                          up_req.add_header("Content-Type", "application/octet-stream")
+                          up_req.add_header("Content-Length", str(os.path.getsize(local_path)))
+                          up_req.add_header("User-Agent", "DeckX-Release-Migrator/1.0")
+                          with urllib.request.urlopen(up_req) as up_resp:
+                              up_resp.read()
+
+                      os.remove(local_path)
+                  print(f"   DONE: {tag}", flush=True)
+
+          print("MIGRATION COMPLETE!")
