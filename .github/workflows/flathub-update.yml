@@ -1,0 +1,108 @@
+name: Update Flathub on Release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v2.3.3)'
+        required: true
+        type: string
+
+jobs:
+  update-flathub:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check FLATHUB_TOKEN secret
+        env:
+          FLATHUB_TOKEN: ${{ secrets.FLATHUB_TOKEN }}
+        run: |
+          if [ -z "$FLATHUB_TOKEN" ]; then
+            echo "::error::FLATHUB_TOKEN secret is not configured in DeckX-Release repository secrets."
+            exit 1
+          fi
+
+      - name: Resolve release tag & download Linux archive
+        id: meta
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+          EVENT_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          TAG="${EVENT_TAG:-$INPUT_TAG}"
+          VERSION="${TAG#v}"
+          VERSION="${VERSION#V}"
+          ARCHIVE="deckx-control-studio-${VERSION}-linux-x64.tar.gz"
+          URL="https://github.com/${{ github.repository }}/releases/download/${TAG}/${ARCHIVE}"
+
+          echo "Downloading $URL ..."
+          curl -fSL "$URL" -o "$ARCHIVE"
+          SHA256=$(sha256sum "$ARCHIVE" | awk '{print $1}')
+
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+          echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout flathub/lk.com.deckx.ControlStudio
+        uses: actions/checkout@v4
+        with:
+          repository: flathub/lk.com.deckx.ControlStudio
+          token: ${{ secrets.FLATHUB_TOKEN }}
+          ref: master
+          path: flathub-repo
+
+      - name: Update manifest and open Flathub PR
+        env:
+          GH_TOKEN: ${{ secrets.FLATHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          ARCHIVE_URL: ${{ steps.meta.outputs.url }}
+          ARCHIVE_SHA: ${{ steps.meta.outputs.sha256 }}
+          RELEASE_BODY: ${{ github.event.release.body }}
+        run: |
+          cd flathub-repo
+          BRANCH="update-${TAG}"
+
+          git config user.name "DeckX Release Bot"
+          git config user.email "noreply@deckx.com.lk"
+          git checkout -B "$BRANCH"
+
+          python3 - <<'PY'
+          import os, re
+          path = "lk.com.deckx.ControlStudio.yml"
+          with open(path, "r", encoding="utf-8") as f:
+              text = f.read()
+          text = re.sub(r'(\burl:\s*)https?://\S+', r'\1' + os.environ["ARCHIVE_URL"], text)
+          text = re.sub(r'(\bsha256:\s*)[0-9a-fA-F]{64}', r'\1' + os.environ["ARCHIVE_SHA"], text)
+          with open(path, "w", encoding="utf-8") as f:
+              f.write(text)
+          PY
+
+          git diff
+          if git diff --quiet; then
+            echo "Manifest already up to date for $TAG."
+            exit 0
+          fi
+
+          git add lk.com.deckx.ControlStudio.yml
+          git commit -m "Update DeckX Control Studio to ${TAG}"
+          git push -f origin "$BRANCH"
+
+          PR_BODY="Automated Flathub update to ${TAG} from \`${{ github.repository }}\`."
+          if [ -n "$RELEASE_BODY" ]; then
+            PR_BODY="${PR_BODY}"$'\n\n'"${RELEASE_BODY}"
+          fi
+
+          EXISTING=$(gh pr list --repo flathub/lk.com.deckx.ControlStudio --head "$BRANCH" --state open --json url --jq '.[0].url // empty')
+          if [ -n "$EXISTING" ]; then
+            echo "Updated existing Flathub PR: $EXISTING"
+          else
+            gh pr create \
+              --repo flathub/lk.com.deckx.ControlStudio \
+              --base master \
+              --head "$BRANCH" \
+              --title "Update to ${TAG}" \
+              --body "$PR_BODY"
+          fi
