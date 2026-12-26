@@ -88,21 +88,32 @@ jobs:
 
           git add lk.com.deckx.ControlStudio.yml
           git commit -m "Update DeckX Control Studio to ${TAG}"
-          git push -f origin "$BRANCH"
+
+          PR_HEAD="$BRANCH"
+          if ! git push -f origin "$BRANCH"; then
+            echo "Direct push to flathub repo failed; falling back to personal fork PR..."
+            OWNER=$(gh api user --jq .login)
+            gh repo fork flathub/lk.com.deckx.ControlStudio --clone=false --default-branch-only || true
+            FORK_URL="https://x-access-token:${GH_TOKEN}@github.com/${OWNER}/lk.com.deckx.ControlStudio.git"
+            git remote remove fork 2>/dev/null || true
+            git remote add fork "$FORK_URL"
+            git push -f fork "$BRANCH"
+            PR_HEAD="${OWNER}:${BRANCH}"
+          fi
 
           PR_BODY="Automated Flathub update to ${TAG} from \`${{ github.repository }}\`."
           if [ -n "$RELEASE_BODY" ]; then
             PR_BODY="${PR_BODY}"$'\n\n'"${RELEASE_BODY}"
           fi
 
-          EXISTING=$(gh pr list --repo flathub/lk.com.deckx.ControlStudio --head "$BRANCH" --state open --json url --jq '.[0].url // empty')
+          EXISTING=$(gh pr list --repo flathub/lk.com.deckx.ControlStudio --head "$PR_HEAD" --state open --json url --jq '.[0].url // empty')
           if [ -n "$EXISTING" ]; then
             echo "Updated existing Flathub PR: $EXISTING"
           else
             gh pr create \
               --repo flathub/lk.com.deckx.ControlStudio \
               --base master \
-              --head "$BRANCH" \
+              --head "$PR_HEAD" \
               --title "Update to ${TAG}" \
               --body "$PR_BODY"
           fi
