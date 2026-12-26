@@ -108,12 +108,16 @@ jobs:
 
           EXISTING=$(gh pr list --repo flathub/lk.com.deckx.ControlStudio --head "$PR_HEAD" --state open --json url --jq '.[0].url // empty')
           if [ -n "$EXISTING" ]; then
-            echo "Updated existing Flathub PR: $EXISTING"
+            PR_URL="$EXISTING"
+            echo "Updated existing Flathub PR: $PR_URL"
           else
-            gh pr create \
+            PR_URL=$(gh pr create \
               --repo flathub/lk.com.deckx.ControlStudio \
               --base master \
               --head "$PR_HEAD" \
               --title "Update to ${TAG}" \
-              --body "$PR_BODY"
+              --body "$PR_BODY")
+            echo "Opened Flathub PR: $PR_URL"
           fi
+
+          gh pr merge --auto --merge "$PR_URL" || gh pr merge --auto --squash "$PR_URL" || echo "Auto-merge not available; please merge manually once checks pass."
